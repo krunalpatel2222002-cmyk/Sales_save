@@ -1433,6 +1433,9 @@
                 <input id="billName" type="text" placeholder="e.g. Rahul Patel">
                 <label for="billPhone">Customer Phone (WhatsApp)</label>
                 <input id="billPhone" type="tel" inputmode="numeric" maxlength="15" placeholder="10 digit number">
+                <label for="billGstin">Customer GSTIN (optional)</label>
+                <input id="billGstin" type="text" maxlength="15" placeholder="e.g. 24ABCDE1234F1Z5"
+                    autocapitalize="characters" style="text-transform:uppercase">
                 <label for="billDate">Invoice Date</label>
                 <input id="billDate" type="date">
                 <label for="billProdSearch">Product Add Karo</label>
@@ -1468,6 +1471,10 @@
                         <option value="online">Online (UPI/Card)</option>
                     </select>
                     <div class="old-bal" id="billOldBal"></div>
+                    <label class="chk"><input type="checkbox" id="billGst" checked>
+                        <div>GST lagao <span>(5%, rate me already included. Band karoge to bill me GST breakup nahi
+                                aayega)</span></div>
+                    </label>
                     <label class="chk"><input type="checkbox" id="billLedger" checked>
                         <div>Ledger me sale + stock bhi update karo <span>(tab alag se Add Sale mat karna)</span></div>
                     </label>
@@ -2191,6 +2198,7 @@
                 var doc = new jsPDF({ unit: 'mm', format: 'a4' });
                 var W = 210, L = 12, R = 198;
                 var g = gstSplit(b.total);
+                var gstOn = b.gst !== false;
                 var half = GST_RATE / 2;
 
                 doc.setDrawColor(40, 40, 60);
@@ -2218,7 +2226,7 @@
                 addrLines.forEach(function (ln, i) { doc.text(ln, L + 3, ay + i * 4); });
                 doc.setFont('helvetica', 'bold');
                 doc.text('Phone: ' + SHOP.phone, L + 3, 61);
-                doc.text('GSTIN: ' + SHOP.gstin + '    PAN: ' + SHOP.pan, L + 3, 65.5);
+                doc.text((gstOn ? 'GSTIN: ' + SHOP.gstin + '    ' : '') + 'PAN: ' + SHOP.pan, L + 3, 65.5);
 
                 doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
                 doc.text('Invoice No.', 138, 28);
@@ -2229,9 +2237,15 @@
                 doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
                 doc.text(fmtDateDMY(b.date), 138, 57);
 
-                doc.rect(L, 70, R - L, 28);
+                doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+                var custH = b.gstin ? 36 : 28;
+                doc.rect(L, 70, R - L, custH);
                 doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
                 doc.text('BILL TO', L + 3, 76);
+                doc.setFontSize(11);
+                doc.text('Name :  ' + b.name, L + 3, 84);
+                doc.text('Phone :  ' + b.phone, L + 3, 91.5);
+                if (b.gstin) doc.text('GSTIN :  ' + b.gstin, L + 3, 99);
                 doc.setFontSize(11);
                 doc.text('Name :  ' + b.name, L + 3, 84);
                 doc.text('Phone :  ' + b.phone, L + 3, 91.5);
@@ -2239,7 +2253,7 @@
                 var allItems = Array.isArray(b.items) ? b.items : [];
                 var items = allItems.filter(function (it) { return (Number(it.qty) || 0) > 0; });
                 var pendItems = allItems.filter(function (it) { return (Number(it.pend) || 0) > 0; });
-                var y = 104;
+                var y = 70 + custH + 6;
                 if (items.length) {
                     var cx = [L, 24, 118, 138, 166, R];
                     var drawItemHeader = function () {
@@ -2310,11 +2324,11 @@
                 doc.text('DESCRIPTION', L + 3, ty + 6.5);
                 doc.text('AMOUNT (Rs.)', R - 3, ty + 6.5, { align: 'right' });
 
-                var rows = [
+                var rows = gstOn ? [
                     ['Taxable Value', money2(g.taxable)],
                     ['CGST @ ' + half + '%', money2(g.cgst)],
                     ['SGST @ ' + half + '%', money2(g.sgst)]
-                ];
+                ] : [];
                 doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5);
                 rows.forEach(function (r, i) {
                     var yy = ty + rh * (i + 1);
@@ -2322,7 +2336,7 @@
                     doc.text(r[0], L + 3, yy + 6.5);
                     doc.text(r[1], R - 3, yy + 6.5, { align: 'right' });
                 });
-                var yt = ty + rh * 4;
+                var yt = ty + rh * (rows.length + 1);
                 doc.setFillColor(205, 208, 224);
                 doc.rect(L, yt, R - L, rh + 2, 'FD');
                 doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
@@ -2467,6 +2481,12 @@
                 var d = customerDue(document.getElementById('billPhone').value, editingId);
                 el.textContent = d > 0 ? '⚠ Is customer ka purana baaki: ' + fmtMoney(d) : '';
             }
+
+            function setGstFields(b) {
+                document.getElementById('billGstin').value = b.gstin || '';
+                document.getElementById('billGst').checked = b.gst !== false;
+                updateBillTotals();
+            }
             function togglePartial() {
                 document.getElementById('billPaidWrap').style.display = document.getElementById('billPayStatus').value === 'partial' ? 'block' : 'none';
             }
@@ -2489,9 +2509,10 @@
                 var el = document.getElementById('billPreview');
                 if (!billItems.length || tot <= 0) { el.textContent = 'Product add karo, total aur GST yahan auto dikhega.'; return; }
                 var g = gstSplit(tot), h = GST_RATE / 2, pr = billProfitNow();
-                el.innerHTML = 'Taxable Value: ' + fmtMoney(g.taxable) + '<br>' +
-                    'CGST @' + h + '%: ' + fmtMoney(g.cgst) + '<br>' +
-                    'SGST @' + h + '%: ' + fmtMoney(g.sgst) + '<br>' +
+                var gstOn = document.getElementById('billGst').checked;
+                el.innerHTML = (gstOn
+                    ? 'Taxable Value: ' + fmtMoney(g.taxable) + '<br>CGST @' + h + '%: ' + fmtMoney(g.cgst) + '<br>SGST @' + h + '%: ' + fmtMoney(g.sgst) + '<br>'
+                    : 'GST: nahi lagega<br>') +
                     '<b style="color:var(--ink)">Grand Total: ' + fmtMoney(g.total) + '</b><br>' +
                     '<span style="color:' + (pr >= 0 ? 'var(--profit)' : 'var(--loss)') + ';">Profit (sirf tumhe): ' + fmtMoney(pr) + '</span>';
             }
@@ -2583,10 +2604,16 @@
                     if (isNaN(paid) || paid <= 0 || paid >= total) { alert('Partial me mila hua paisa 0 se zyada aur total (' + fmtMoney(total) + ') se kam hona chahiye.'); document.getElementById('billPaid').focus(); return null; }
                     paid = r2(paid);
                 }
+                var gstin = document.getElementById('billGstin').value.trim().toUpperCase();
+                if (gstin && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)) {
+                    alert('Customer GSTIN sahi nahi hai (15 character, jaise 24ABCDE1234F1Z5).');
+                    document.getElementById('billGstin').focus(); return null;
+                }
                 return {
                     name: name, phone: phone, date: date, total: total, items: items,
                     paid: paid, payMode: document.getElementById('billPayMode').value,
-                    ledger: document.getElementById('billLedger').checked
+                    ledger: document.getElementById('billLedger').checked,
+                    gst: document.getElementById('billGst').checked, gstin: gstin
                 };
             }
 
@@ -2624,6 +2651,7 @@
                 setMode('edit', b);
                 document.getElementById('billName').value = b.name || '';
                 document.getElementById('billPhone').value = b.phone || '';
+                setGstFields(b);
                 document.getElementById('billDate').value = b.date || todayStr();
                 billItems = (b.items || []).map(function (it) {
                     var p = (it.pid && findProd(it.pid)) || state.products.find(function (x) { return x.name === it.name; });
@@ -2648,6 +2676,7 @@
                 setMode('pending', b);
                 document.getElementById('billName').value = b.name || '';
                 document.getElementById('billPhone').value = b.phone || '';
+                setGstFields(b);
                 document.getElementById('billDate').value = todayStr();
                 billItems = pend.map(function (it) {
                     var p = (it.pid && findProd(it.pid)) || state.products.find(function (x) { return x.name === it.name; });
@@ -2665,6 +2694,8 @@
             function resetBillForm() {
                 document.getElementById('billName').value = '';
                 document.getElementById('billPhone').value = '';
+                document.getElementById('billGstin').value = '';
+                document.getElementById('billGst').checked = true;
                 document.getElementById('billDate').value = todayStr();
                 billItems = [];
                 setMode(null);
@@ -2717,13 +2748,14 @@
                     if (!b) { alert('Ye bill history se delete ho chuka hai. Edit cancel ho gaya.'); resetBillForm(); return; }
                     revertBillEffects(b, 'edited');
                     b.name = f.name; b.phone = f.phone; b.date = f.date; b.total = f.total; b.items = f.items;
-                    b.payMode = f.payMode; b.ledger = f.ledger;
+                    b.payMode = f.payMode; b.ledger = f.ledger; b.gst = f.gst; b.gstin = f.gstin;
                     // total paid = bill ke waqt wala (form) + baad me aayi hui payments
                     b.paid = Math.min(f.total, r2(f.paid + laterPaidSum(b)));
                 } else {
                     b = {
                         id: uid(), no: state.nextInvoice, name: f.name, phone: f.phone, date: f.date, total: f.total, items: f.items,
-                        paid: f.paid, payMode: f.payMode, ledger: f.ledger, payments: [], synced: false
+                        paid: f.paid, payMode: f.payMode, ledger: f.ledger, gst: f.gst, gstin: f.gstin, payments: [], synced: false
+
                     };
                     state.bills.unshift(b);
                     state.nextInvoice = b.no + 1;
@@ -3470,6 +3502,7 @@
                 downloadFile('bills_' + (document.getElementById('histFrom').value || 'all') + '_to_' + (document.getElementById('histTo').value || todayStr()) + '.csv', 'text/csv;charset=utf-8', csv);
             });
             document.getElementById('billPayStatus').addEventListener('change', togglePartial);
+            document.getElementById('billGst').addEventListener('change', updateBillTotals);
             document.getElementById('billPhone').addEventListener('input', updateOldBal);
             document.getElementById('billItems').addEventListener('click', function (e) {
                 var btn = e.target.closest ? e.target.closest('.bi-fixpend') : null;
